@@ -1,0 +1,202 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QuizForge</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1020;color:#eef2ff;font-family:Arial,sans-serif}
+header{padding:22px;background:#141c32;border-bottom:1px solid #293550}
+.logo{font-size:27px;font-weight:800;color:#8b9cff}
+.logo span{color:#fff}
+header p{color:#aab5d0;margin-bottom:0}
+main{max-width:850px;margin:auto;padding:20px}
+.card{background:#141c32;border:1px solid #293550;border-radius:15px;padding:20px;margin-bottom:18px}
+h2{font-size:19px;margin-top:0}
+.muted{color:#aab5d0;font-size:14px}
+.upload{border:2px dashed #6575b9;border-radius:12px;text-align:center;padding:30px 12px}
+input,select,button{font:inherit}
+input[type=file]{max-width:100%;margin-top:15px}
+select{width:100%;padding:13px;background:#0b1020;color:white;border:1px solid #435276;border-radius:9px;margin:10px 0}
+button{border:0;border-radius:9px;padding:13px 18px;background:#6478f5;color:white;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}
+.primary{width:100%;margin-top:12px}
+.file{padding:9px;border-bottom:1px solid #293550;font-size:14px}
+.progress{color:#9eafff;margin-top:12px;white-space:pre-wrap}
+.question{padding:15px;background:#0b1020;border-radius:10px;margin:12px 0}
+.option{display:block;padding:10px;margin-top:7px;border:1px solid #394765;border-radius:8px;cursor:pointer}
+.option:has(input:checked){border-color:#8293ff;background:#202b4c}
+#results{margin-top:15px}
+.badge{color:#a9b5ff;font-size:12px}
+footer{text-align:center;color:#74809c;padding:20px;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+ <div class="logo">⚡ Quiz<span>Forge</span></div>
+ <p>Turn your study material into powerful practice tests.</p>
+</header>
+<main>
+ <section class="card">
+  <h2>1. Upload your PDFs</h2>
+  <div class="upload">
+   <div style="font-size:35px">📚</div>
+   <b>Select multiple PDF files</b>
+   <p class="muted">Choose one or more study PDFs from your device.</p>
+   <input id="pdfFiles" type="file" accept=".pdf,application/pdf" multiple>
+  </div>
+  <div id="fileList" class="muted">No files selected.</div>
+ </section>
+
+ <section class="card">
+  <h2>2. Configure your test</h2>
+  <label>Question generation mode</label>
+  <select id="mode">
+   <option value="original">Original PDF only</option>
+   <option value="hybrid">PDF + AI</option>
+   <option value="ai">AI only</option>
+  </select>
+  <label>Number of questions</label>
+  <select id="count">
+   <option value="10">10 questions</option>
+   <option value="20">20 questions</option>
+   <option value="30">30 questions</option>
+   <option value="50">50 questions</option>
+  </select>
+  <label>Test type</label>
+  <select id="testType">
+   <option>Practice test</option>
+   <option>Test series</option>
+   <option>Quick revision</option>
+  </select>
+  <button class="primary" id="generate">Generate MCQs</button>
+  <div id="status" class="progress"></div>
+ </section>
+
+ <section class="card" id="quizCard" hidden>
+  <h2>3. Your Quiz</h2>
+  <div id="results"></div>
+  <button id="submitQuiz" class="primary">Submit Test</button>
+  <div id="score" class="progress"></div>
+ </section>
+</main>
+<footer>QuizForge • Your learning, your questions.</footer>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+ 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const filesInput=document.getElementById('pdfFiles');
+const fileList=document.getElementById('fileList');
+const statusBox=document.getElementById('status');
+const quizCard=document.getElementById('quizCard');
+const results=document.getElementById('results');
+let questions=[];
+
+filesInput.addEventListener('change',()=>{
+ const files=[...filesInput.files];
+ fileList.innerHTML=files.length
+  ? files.map(f=>`<div class="file">📄 ${escapeHTML(f.name)} — ${(f.size/1048576).toFixed(2)} MB</div>`).join('')
+  : 'No files selected.';
+});
+
+function escapeHTML(s){
+ return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+async function extractPDF(file){
+ const buffer=await file.arrayBuffer();
+ const pdf=await pdfjsLib.getDocument({data:buffer}).promise;
+ let text='';
+ for(let i=1;i<=pdf.numPages;i++){
+  const page=await pdf.getPage(i);
+  const content=await page.getTextContent();
+  text+=' '+content.items.map(x=>x.str).join(' ');
+  statusBox.textContent=`Reading ${file.name}: page ${i} of ${pdf.numPages}`;
+ }
+ return text;
+}
+
+function makeQuestions(text,limit){
+ const sentences=text.replace(/\s+/g,' ').match(/[^.!?]+[.!?]/g)||[];
+ const output=[];
+ const used=new Set();
+ const words=[...new Set((text.match(/\b[A-Za-z]{5,}\b/g)||[])
+  .map(w=>w.toLowerCase()))];
+ for(const sentence of sentences){
+  const clean=sentence.trim();
+  const candidates=clean.match(/\b[A-Za-z]{5,}\b/g)||[];
+  if(clean.length<35||!candidates.length)continue;
+  const answer=candidates.sort((a,b)=>b.length-a.length)[0];
+  if(!answer||used.has(clean))continue;
+  const question=clean.replace(new RegExp('\\b'+answer+'\\b','i'),'________');
+  const distractors=words.filter(w=>w.toLowerCase()!==answer.toLowerCase())
+   .sort(()=>Math.random()-.5).slice(0,3);
+  if(distractors.length<3)continue;
+  const options=[answer,...distractors].sort(()=>Math.random()-.5);
+  output.push({question,answer,options});
+  used.add(clean);
+  if(output.length>=limit)break;
+ }
+ return output;
+}
+
+document.getElementById('generate').addEventListener('click',async()=>{
+ const files=[...filesInput.files];
+ const mode=document.getElementById('mode').value;
+ if(!files.length){statusBox.textContent='Please select at least one PDF.';return;}
+ if(mode!=='original'){
+  statusBox.textContent='AI generation requires the AI backend, which we will connect in a later development step. Please select Original PDF only for now.';
+  return;
+ }
+ const button=document.getElementById('generate');
+ button.disabled=true;
+ questions=[];
+ try{
+  let combined='';
+  for(const file of files){
+   if(file.type!=='application/pdf'&&!file.name.toLowerCase().endsWith('.pdf'))continue;
+   combined+=' '+await extractPDF(file);
+  }
+  if(!combined.trim())throw new Error('No readable text found in these PDFs.');
+  questions=makeQuestions(combined,Number(document.getElementById('count').value));
+  if(!questions.length)throw new Error('Could not create questions. The PDF may contain scanned images instead of selectable text.');
+  showQuiz();
+  statusBox.textContent=`Successfully generated ${questions.length} questions.`;
+ }catch(e){
+  statusBox.textContent='Error: '+e.message;
+ }finally{
+  button.disabled=false;
+ }
+});
+
+function showQuiz(){
+ results.innerHTML=questions.map((q,i)=>`
+  <div class="question">
+   <b>Q${i+1}. ${escapeHTML(q.question)}</b>
+   ${q.options.map(o=>`
+    <label class="option">
+     <input type="radio" name="q${i}" value="${escapeHTML(o)}">
+     ${escapeHTML(o)}
+    </label>`).join('')}
+  </div>`).join('');
+ document.getElementById('score').textContent='';
+ quizCard.hidden=false;
+ quizCard.scrollIntoView({behavior:'smooth'});
+}
+
+document.getElementById('submitQuiz').addEventListener('click',()=>{
+ let score=0;
+ questions.forEach((q,i)=>{
+  const selected=document.querySelector(`input[name="q${i}"]:checked`);
+  if(selected&&selected.value===q.answer)score++;
+ });
+ document.getElementById('score').textContent=
+  `Your score: ${score} / ${questions.length} (${Math.round(score/questions.length*100)}%)`;
+});
+</script>
+</body>
+</html>
